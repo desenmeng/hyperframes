@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   classifyWebAudioMediaRoute,
   nativeUnexpressibleProcessing,
@@ -209,5 +209,52 @@ describe("reportWebAudioMediaRoute", () => {
     reportWebAudioMediaRoute(el, classifyWebAudioMediaRoute(el));
 
     expect(info.mock.calls[0]?.[0]).toContain("audio-group");
+  });
+
+  describe("render mode", () => {
+    afterEach(() => {
+      delete window.__HF_EXPORT_RENDER_SEEK_CONFIG;
+    });
+
+    it("says nothing during a render pass", () => {
+      // Render never plays through Web Audio: the producer mixes offline from
+      // the source files and applies the FX chain there, so "native playback
+      // cannot reproduce: fx-chain" would be an outright false claim — and the
+      // engine forwards every console line into producer stdout, so an ungated
+      // report lands in every render log.
+      window.__HF_EXPORT_RENDER_SEEK_CONFIG = { mode: "frames" };
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      const post = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
+      const el = audio({ src: `${CROSS_ORIGIN}/track.mp3`, "data-fx-chain": "[]" });
+
+      reportWebAudioMediaRoute(el, classifyWebAudioMediaRoute(el));
+
+      expect(info).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it("still reports once the same element is seen outside a render pass", () => {
+      // The render-mode skip must not consume the element's one-shot latch.
+      window.__HF_EXPORT_RENDER_SEEK_CONFIG = { mode: "frames" };
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      const el = audio({ src: `${CROSS_ORIGIN}/track.mp3` });
+      reportWebAudioMediaRoute(el, classifyWebAudioMediaRoute(el));
+      expect(info).not.toHaveBeenCalled();
+
+      delete window.__HF_EXPORT_RENDER_SEEK_CONFIG;
+      reportWebAudioMediaRoute(el, classifyWebAudioMediaRoute(el));
+
+      expect(info).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the verdict itself untouched — only the report is gated", () => {
+      window.__HF_EXPORT_RENDER_SEEK_CONFIG = { mode: "frames" };
+
+      expect(classifyWebAudioMediaRoute(audio({ src: `${CROSS_ORIGIN}/track.mp3` }))).toEqual({
+        kind: "decode-only",
+        reason: "cross_origin_no_cors",
+        asset: `${CROSS_ORIGIN}/track.mp3`,
+      });
+    });
   });
 });

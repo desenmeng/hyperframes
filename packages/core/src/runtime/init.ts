@@ -42,11 +42,7 @@ import { applyVariableBindings } from "./applyVariableBindings";
 import { createColorGradingRuntime, type RuntimeColorGradingApi } from "./colorGrading";
 import { TransportClock } from "./clock";
 import { WebAudioTransport } from "./webAudioTransport";
-import {
-  classifyWebAudioMediaRoute,
-  nativeUnexpressibleProcessing,
-  reportWebAudioMediaRoute,
-} from "./webAudioRoute.js";
+import { classifyWebAudioMediaRoute, reportWebAudioMediaRoute } from "./webAudioRoute.js";
 import {
   ensureAudioGroupInertStyle,
   HF_AUDIO_GROUP_TAG,
@@ -3180,6 +3176,16 @@ export function initSandboxRuntimeModular(): void {
       void capture.then((scheduled) => {
         if (scheduled || !clock.isPlaying()) return;
         const effectiveRate = state.playbackRate * readElementPlaybackRate(rawEl);
+        // Deliberately the FX/automation pair and NOT
+        // `nativeUnexpressibleProcessing()`, which this route's diagnostic uses.
+        // The two answer different questions: the diagnostic lists everything
+        // native output cannot carry (group bus and above-unity gain included),
+        // while this decides whether losing the graph is worse than silence.
+        // Widening it here would newly mute tracks that play today — a grouped
+        // clip at a non-unit rate among them — which is a behaviour change
+        // #3458 does not call for.
+        const hasProcessing =
+          rawEl.hasAttribute("data-fx-chain") || rawEl.hasAttribute("data-automation");
         // A decoded AudioBufferSourceNode changes pitch whenever its playback
         // rate is non-unit. Bare tracks may safely stay on native output; a
         // processed track must fail closed rather than silently lose its graph.
@@ -3189,9 +3195,7 @@ export function initSandboxRuntimeModular(): void {
           // output is the fix — muting here would hand back the exact
           // silence #3458 is about, now with the runtime's own blessing. The
           // dropped processing is reported instead (`reportWebAudioMediaRoute`).
-          if (route.kind === "web-audio" && nativeUnexpressibleProcessing(rawEl).length > 0) {
-            rawEl.muted = true;
-          }
+          if (route.kind === "web-audio" && hasProcessing) rawEl.muted = true;
           return;
         }
         void webAudio.decodeAudioElement(rawEl).then((buffer) => {

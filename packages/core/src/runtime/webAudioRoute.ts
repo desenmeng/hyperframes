@@ -168,6 +168,27 @@ export function nativeUnexpressibleProcessing(el: HTMLMediaElement): string[] {
   return lost;
 }
 
+/**
+ * Render never plays through Web Audio at all: the producer mixes offline from
+ * the source files, and that mix applies the FX chain itself (see
+ * `applyAudioFxChain` in `packages/engine/src/services/audioMixer.ts`). So a
+ * bypass is not a fact about the render, and `lostProcessing` would be an
+ * outright false claim there — the offline mix DOES reproduce the chain the
+ * line says native output cannot. The engine forwards every console line to
+ * producer stdout, so an ungated report would also land in every render log.
+ *
+ * Reporting is all that is gated: `classifyWebAudioMediaRoute` stays pure and
+ * the routing decision is unchanged, which costs nothing in render because the
+ * element is not the audio source there in the first place.
+ *
+ * Same signal `mediaProxy.ts`'s `isRenderMode` gates on. The `<video>` half of
+ * that check (the injected render-frame sibling) is deliberately not mirrored:
+ * only `<audio>` ever reaches this module.
+ */
+function isRenderMode(): boolean {
+  return typeof window !== "undefined" && !!window.__HF_EXPORT_RENDER_SEEK_CONFIG;
+}
+
 // One diagnostic per element. Latched only when something is actually emitted,
 // so an early "web-audio" verdict taken before the resource selection settled
 // can't suppress the real one at `loadedmetadata`.
@@ -183,6 +204,7 @@ const diagnosedElements = new WeakSet<HTMLMediaElement>();
  */
 export function reportWebAudioMediaRoute(el: HTMLMediaElement, route: WebAudioMediaRoute): void {
   if (route.kind === "web-audio") return;
+  if (isRenderMode()) return;
   if (diagnosedElements.has(el)) return;
   const lost = nativeUnexpressibleProcessing(el);
   if (route.kind === "native" && lost.length === 0) return;
